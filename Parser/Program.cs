@@ -1,4 +1,6 @@
 ﻿using Common6;
+using HtmlAgilityPack;
+using Newtonsoft.Json;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -71,13 +73,89 @@ namespace Parser
                 Socket handler = sListener.Accept();
                 byte[] buffer = new byte[10485760];
                 int lBuffer = handler.Receive(buffer);
-                string Message = Encoding.UTF8.GetString(buffer);
+                string Message = Encoding.UTF8.GetString(buffer, 0, lBuffer);
+                Command command = JsonConvert.DeserializeObject<Command>(Message);
+
+                if (command.Message == "start")
+                {
+                    string Response = JsonConvert.SerializeObject(News);
+                    buffer = Encoding.UTF8.GetBytes(Response);
+                    handler.Send(buffer);
+                }
             }
         }
 
-        private static void TimerTick(object? sender, System.Timers.ElapsedEventArgs e)
+        private static void TimerTick(object? sender, System.Timers.ElapsedEventArgs e) => AsyncGetContent();
+
+        public static async void AsyncGetContent()
         {
-            throw new NotImplementedException();
+            string content = await GetContent();
+            ParseContent(content);
+        }
+
+        public static async Task<string> GetContent()
+        {
+            Trace.WriteLine(DateTime.Now.ToString("HH:mm:ss dd.MM.yyyy" + ": получение контента"));
+            try
+            {
+                using (HttpClient client = new HttpClient())
+                {
+                    string content = await client.GetStringAsync(Url);
+                    Trace.WriteLine(DateTime.Now.ToString("HH:mm:ss dd.MM.yyyy" + ": контент получен"));
+                    return content;
+                }
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine(DateTime.Now.ToString("HH:mm:ss dd.MM.yyyy" + ": ошибка получения контента: " + ex.Message));
+                return null;
+            }
+        }
+
+        public static void ParseContent(string content)
+        {
+            try
+            {
+                Trace.WriteLine(DateTime.Now.ToString("HH:mm:ss dd.MM.yyyy" + ": парсинг контента"));
+
+                News.Clear();
+
+                var html = new HtmlDocument();
+                html.LoadHtml(content);
+
+                var document = html.DocumentNode;
+
+                HtmlNodeCollection ContentNews = document.SelectNodes("//div[contains(@class, 'post type-post status-publish format-standard has-post-thumbnail hentry category-news')]");
+
+                foreach (var ContentNew in ContentNews)
+                {
+                    string Name = ContentNew.SelectSingleNode(".//h2[@class='post-title']")?.InnerText ?? "Нету";
+                    string Description = ContentNew.SelectSingleNode(".//img[@calss='emoji']")?.InnerText ?? "Нету";
+                    string Date = ContentNew.SelectSingleNode(".//span[@calss='meta-date']")?.InnerText ?? "Нету";
+                    string Src = ContentNew.SelectSingleNode(".//h2[@calss='post-title']//a")?.GetAttributeValue("href", "") ?? "Нету";
+                    string SrcImg = ContentNew.SelectSingleNode("//img[contains(@class, 'alignnone size-medium wp-image-')]")?.GetAttributeValue("src", "") ?? "Нету";
+
+                    if (!string.IsNullOrEmpty(Src) && Src.StartsWith("/"))
+                    {
+                        Src = "https://ptpit.ru" + Src;
+                    }
+
+                    DateTime DateNew = DateTime.Parse(Date);
+
+                    if (DateNew < DateTime.Now.AddDays(-Period)) continue;
+
+                    News.Add(new Common6.News(
+                        Name,
+                        Description,
+                        DateNew,
+                        Src,
+                        SrcImg));
+                }
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine(DateTime.Now.ToString("HH:mm:ss dd.MM.yyyy" + ": ошибка парсинга контента: " + ex.Message));
+            }
         }
     }
 }
